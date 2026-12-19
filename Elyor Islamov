@@ -1,0 +1,190 @@
+oliklinika xodimlari bazasi (bitta fayl, faqat standart kutubxona).
+
+Ishga tushirish:  python poliklinika.py
+Ma'lumotlar `poliklinika.db` (SQLite) faylida saqlanadi.
+
+Har bir xodim uchun: F.I.Sh, toifa (shifokor / qorovul / oddiy xodim),
+lavozim, stavka (0.25, 0.5, 0.75, 1, 1.5 ...), ish rejimi, ish tartibi (jadval),
+to'liq stavka uchun oylik. Haqiqiy oylik = oylik * stavka.
+"""
+import sqlite3
+import sys
+
+DB = "poliklinika.db"
+TOIFALAR = ["shifokor", "qorovul", "oddiy xodim"]
+REJIMLAR = ["kunduzgi", "smenali", "sutkalik", "dushanba-juma", "boshqa"]
+
+
+def ulan():
+    c = sqlite3.connect(DB)
+    c.row_factory = sqlite3.Row
+    c.execute(
+        """CREATE TABLE IF NOT EXISTS xodim (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            fio TEXT NOT NULL,
+            toifa TEXT NOT NULL,
+            lavozim TEXT NOT NULL,
+            stavka REAL NOT NULL CHECK (stavka > 0),
+            ish_rejimi TEXT NOT NULL,
+            ish_tartibi TEXT,
+            oylik REAL NOT NULL DEFAULT 0
+        )"""
+    )
+    return c
+
+
+def tanla(nom, variantlar):
+    print(f"{nom}:")
+    for i, v in enumerate(variantlar, 1):
+        print(f"  {i}. {v}")
+    while True:
+        s = input("Raqamini kiriting: ").strip()
+        if s.isdigit() and 1 <= int(s) <= len(variantlar):
+            return variantlar[int(s) - 1]
+        print("Noto'g'ri tanlov.")
+
+
+def son(savol, float_=False):
+    while True:
+        s = input(savol).strip().replace(",", ".")
+        try:
+            v = float(s) if float_ else int(float(s))
+            if v >= 0:
+                return v
+        except ValueError:
+            pass
+        print("Son kiriting.")
+
+
+def qosh(c):
+    fio = input("F.I.Sh: ").strip()
+    if not fio:
+        print("F.I.Sh bo'sh bo'lmasin.")
+        return
+    toifa = tanla("Toifa", TOIFALAR)
+    lavozim = input("Lavozim (masalan: terapevt, bosh qorovul): ").strip()
+    stavka = 0
+    while stavka <= 0:
+        stavka = son("Stavka (0.25, 0.5, 0.75, 1 ...): ", True)
+    rejim = tanla("Ish rejimi", REJIMLAR)
+    tartib = input("Ish tartibi (masalan: Du-Ju 08:00-14:00): ").strip()
+    oylik = son("To'liq stavka uchun oylik (so'm): ", True)
+    c.execute(
+        "INSERT INTO xodim (fio,toifa,lavozim,stavka,ish_rejimi,ish_tartibi,oylik)"
+        " VALUES (?,?,?,?,?,?,?)",
+        (fio, toifa, lavozim, stavka, rejim, tartib, oylik),
+    )
+    c.commit()
+    print("Qo'shildi.")
+
+
+def royxat(c, qator=None):
+    qator = qator if qator is not None else c.execute(
+        "SELECT * FROM xodim ORDER BY toifa, lavozim, fio"
+    ).fetchall()
+    if not qator:
+        print("Hech narsa topilmadi.")
+        return
+    print(f"{'ID':<4}{'F.I.Sh':<26}{'Toifa':<13}{'Lavozim':<18}{'Stavka':<7}"
+          f"{'Rejim':<14}{'Oylik (haqiqiy)':>16}  Tartib")
+    for r in qator:
+        haqiqiy = r["oylik"] * r["stavka"]
+        print(f"{r['id']:<4}{r['fio'][:25]:<26}{r['toifa']:<13}{r['lavozim'][:17]:<18}"
+              f"{r['stavka']:<7g}{r['ish_rejimi']:<14}{haqiqiy:>16,.0f}  {r['ish_tartibi'] or ''}")
+
+
+def qidir(c):
+    q = input("Qidiruv (ism yoki lavozim): ").strip()
+    royxat(c, c.execute(
+        "SELECT * FROM xodim WHERE fio LIKE ? OR lavozim LIKE ? ORDER BY fio",
+        (f"%{q}%", f"%{q}%"),
+    ).fetchall())
+
+
+def tahrir(c):
+    i = son("Xodim ID: ")
+    r = c.execute("SELECT * FROM xodim WHERE id=?", (i,)).fetchone()
+    if not r:
+        print("Topilmadi.")
+        return
+    maydonlar = {"1": "fio", "2": "lavozim", "3": "stavka", "4": "ish_rejimi",
+                 "5": "ish_tartibi", "6": "oylik"}
+    print("1.F.I.Sh  2.Lavozim  3.Stavka  4.Ish rejimi  5.Ish tartibi  6.Oylik")
+    m = maydonlar.get(input("Qaysi maydon: ").strip())
+    if not m:
+        print("Noto'g'ri tanlov.")
+        return
+    if m == "ish_rejimi":
+        yangi = tanla("Ish rejimi", REJIMLAR)
+    elif m in ("stavka", "oylik"):
+        yangi = son("Yangi qiymat: ", True)
+        if m == "stavka" and yangi <= 0:
+            print("Stavka 0 dan katta bo'lsin.")
+            return
+    else:
+        yangi = input("Yangi qiymat: ").strip()
+    c.execute(f"UPDATE xodim SET {m}=? WHERE id=?", (yangi, i))
+    c.commit()
+    print("Yangilandi.")
+
+
+def ochir(c):
+    i = son("O'chiriladigan ID: ")
+    if input("Aniqmi? (ha/yo'q): ").strip().lower() == "ha":
+        c.execute("DELETE FROM xodim WHERE id=?", (i,))
+        c.commit()
+        print("O'chirildi.")
+
+
+def hisobot(c):
+    jami = c.execute(
+        "SELECT COUNT(*) n, COALESCE(SUM(stavka),0) s, COALESCE(SUM(oylik*stavka),0) o FROM xodim"
+    ).fetchone()
+    print(f"\nXodimlar soni: {jami['n']}")
+    print(f"Jami stavka: {jami['s']:g}")
+    print(f"Oylik fondi: {jami['o']:,.0f} so'm\n")
+    print(f"{'Toifa / lavozim':<34}{'Soni':>6}{'Stavka':>9}{'Oylik fondi':>18}")
+    for r in c.execute(
+        "SELECT toifa, lavozim, COUNT(*) n, SUM(stavka) s, SUM(oylik*stavka) o"
+        " FROM xodim GROUP BY toifa, lavozim ORDER BY toifa, lavozim"
+    ):
+        print(f"{(r['toifa'] + ' / ' + r['lavozim'])[:33]:<34}{r['n']:>6}{r['s']:>9g}{r['o']:>18,.0f}")
+    print("\nIsh rejimi bo'yicha:")
+    for r in c.execute(
+        "SELECT ish_rejimi, COUNT(*) n FROM xodim GROUP BY ish_rejimi ORDER BY n DESC"
+    ):
+        print(f"  {r['ish_rejimi']}: {r['n']} ta")
+
+
+MENYU = [
+    ("Xodim qo'shish", qosh),
+    ("Barcha xodimlar", royxat),
+    ("Qidirish", qidir),
+    ("Tahrirlash", tahrir),
+    ("O'chirish", ochir),
+    ("Hisobot (soni, stavka, oylik fondi)", hisobot),
+]
+
+
+def main():
+    c = ulan()
+    while True:
+        print("\n=== POLIKLINIKA XODIMLARI BAZASI ===")
+        for i, (nom, _) in enumerate(MENYU, 1):
+            print(f"{i}. {nom}")
+        print("0. Chiqish")
+        s = input("> ").strip()
+        if s == "0":
+            break
+        if s.isdigit() and 1 <= int(s) <= len(MENYU):
+            MENYU[int(s) - 1][1](c)
+        else:
+            print("Noto'g'ri tanlov.")
+    c.close()
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (KeyboardInterrupt, EOFError):
+        sys.exit(0)
