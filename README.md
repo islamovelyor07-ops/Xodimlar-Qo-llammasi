@@ -269,3 +269,4 @@ for f, i, l, s, r in data:
     con.execute("INSERT INTO xodimlar(familiya, ism, lavozim_id, stavka, ish_rejimi) VALUES (?,?,?,?,?)", (f, i, lid[l], s, r))
 con.commit()
 print("Namuna ma'lumotlar qo'shildi.")
+
